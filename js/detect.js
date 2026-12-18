@@ -44,6 +44,8 @@ function poseFeat(p, aspect, cam) {
     ankHigh: Math.min(Y(L.la), Y(L.ra)),  // 比較高的那隻腳
     wrLow: Math.max(Y(L.lw), Y(L.rw)),    // 比較低的那隻手
     wrVis: Math.max(p[L.lw][2], p[L.rw][2]),
+    pts: { lw: [X(L.lw), Y(L.lw)], rw: [X(L.rw), Y(L.rw)], ls: [X(L.ls), Y(L.ls)], rs: [X(L.rs), Y(L.rs)], lh: [X(L.lh), Y(L.lh)], rh: [X(L.rh), Y(L.rh)] },
+    tilt: Math.atan2(Math.abs(shX - hipX), Math.max(1e-6, hipY - shY)) * 180 / Math.PI, // 上身偏離垂直幾度
     kneeL: kneeAngle(L.lh, L.lk, L.la), kneeR: kneeAngle(L.rh, L.rk, L.ra),
     feetApart: Math.hypot(X(L.la) - X(L.ra), Y(L.la) - Y(L.ra)),
     vis: (p[L.ls][2] + p[L.rs][2] + p[L.lh][2] + p[L.rh][2]) / 4,
@@ -122,15 +124,19 @@ function baseSeries(track, fps) {
     const f = track[i];
     if (f && S[i]) hipH[i] = (Math.max(f.ankLow, floor[i]) - f.hipY) / S[i];
   }
-  return { S, floor, hipBase, hipH };
+  const airQuick = new Array(n).fill(false);
+  for (let i = 0; i < n; i++) { const f = track[i]; if (f && S[i]) airQuick[i] = (floor[i] - f.ankLow) / S[i] > 0.42 && (hipBase[i] - f.hipY) / S[i] > 0.25; }
+  return { S, floor, hipBase, hipH, airQuick };
 }
 
 function analyzeTrack(ti, tracks, series, times, fps) {
   const track = tracks[ti];
   const { S, floor, hipBase, hipH } = series[ti];
+  const seriesAir = series.map((x) => x.airQuick);
   const n = track.length;
   const air = new Array(n).fill(false), low = new Array(n).fill(false), inv = new Array(n).fill(false), elevated = new Array(n).fill(false), above = new Array(n).fill(false);
   const liftLevel = new Array(n).fill(0), flipped = new Array(n).fill(false);
+  const nearOther = new Array(n).fill(false), contact = new Array(n).fill(false), onLow = new Array(n).fill(false), lean = new Array(n).fill(0);
   for (let i = 0; i < n; i++) {
     const f = track[i]; const s = S[i];
     if (!f || !s) continue;
@@ -154,6 +160,16 @@ function analyzeTrack(ti, tracks, series, times, fps) {
         if (f.hipY < f.shY - 0.1 * s) flipped[i] = true;
       }
       if (close && f.ankLow < g.shY) above[i] = true;
+      // 雙人：靠得很近、手碰到對方（或對方的手碰到自己）
+      const m = Math.max(s, gs);
+      const dHip = Math.hypot(g.hipX - f.hipX, g.hipY - f.hipY);
+      if (dHip < 1.6 * m && similar) nearOther[i] = true;
+      if (dHip < 1.5 * m && similar) {
+        const touch = (A, B) => ['lw', 'rw'].some((w) => ['lw', 'rw', 'ls', 'rs', 'lh', 'rh'].some((k) => Math.hypot(A.pts[w][0] - B.pts[k][0], A.pts[w][1] - B.pts[k][1]) < 0.45 * m));
+        if (touch(f, g) || touch(g, f)) { contact[i] = true; lean[i] = Math.max(f.tilt, g.tilt); }
+      }
+      // 對方在低位（跪、坐、躺），自己的腳高過對方的臀部：踩或坐在搭檔身上
+      if (Math.abs(g.hipX - f.hipX) < 0.5 * m && similar && gh < 0.9 && f.ankLow < g.hipY - 0.25 * gs && hipH[i] != null && hipH[i] > 1.2) onLow[i] = true;
     });
   }
 
@@ -201,7 +217,12 @@ function analyzeTrack(ti, tracks, series, times, fps) {
     if (bentBoth >= 1) shape = 'tuck';
     else if (apart >= 1.15 && bentOne >= 1) shape = 'splitBent';
     else if (apart >= 1.15) shape = 'split';
-    ev.push({ type: 'jump', t0: T(s), t1: T(e), height: +peak.toFixed(2), air: +dur.toFixed(2), shape, spin: +Math.abs(spin).toFixed(2) });
+    let assisted = 0, both = 0;
+    for (let i = s; i <= e; i++) {
+      if (contact[i]) assisted++;
+      tracks.forEach((o, oi) => { if (oi !== ti && seriesAir && seriesAir[oi] && seriesAir[oi][i]) both++; });
+    }
+    ev.push({ type: 'jump', t0: T(s), t1: T(e), height: +peak.toFixed(2), air: +dur.toFixed(2), shape, spin: +Math.abs(spin).toFixed(2), assisted: assisted >= 1 && both === 0 });
   }
 
   // 翻轉、倒立類
@@ -214,7 +235,9 @@ function analyzeTrack(ti, tracks, series, times, fps) {
       const h = (floor[i] - f.wrLow) / S[i];
       if (h < 0.45) down++; else if (h > 0.9 && f.wrVis >= 0.6) up++;
     }
-    ev.push({ type: 'tumble', t0: T(s), t1: T(e), hands: down >= 1 ? true : up >= 2 ? false : null });
+    let nearCnt = 0;
+    for (let i = s; i <= e; i++) if (nearOther[i]) nearCnt++;
+    ev.push({ type: 'tumble', t0: T(s), t1: T(e), hands: down >= 1 ? true : up >= 2 ? false : null, nearPartner: nearCnt >= 2 });
   }
 
   // 轉圈：把身體朝向一格一格接起來，找同一方向連續轉超過約一圈的區段
@@ -258,6 +281,18 @@ function analyzeTrack(ti, tracks, series, times, fps) {
     close();
   }
 
+  // 雙人接觸段落：靠近並且有手的接觸，持續一段時間
+  for (const [s, e] of runs(contact, minF(0.35), times, 0.6)) {
+    if (T(e) - T(s) < 0.6) continue;
+    let mx = 0;
+    for (let i = s; i <= e; i++) mx = Math.max(mx, lean[i]);
+    ev.push({ type: 'partner', t0: T(s), t1: T(e), lean: Math.round(mx) });
+  }
+  for (const [s, e] of runs(onLow, minF(0.3), times, 0.6)) {
+    if (T(e) - T(s) < 0.4) continue;
+    ev.push({ type: 'onpartner', t0: T(s), t1: T(e) });
+  }
+
   // 下地板：從站姿到低位花了多久
   for (const [s, e] of runs(low, minF(0.3))) {
     if ((e - s + 1) / fps < 0.5) continue;
@@ -294,6 +329,9 @@ function mergeAcrossPeople(perTrack) {
       if (e.inverted) m.inverted = true;
       if (e.hands === false && m.hands !== true) m.hands = false; else if (e.hands === true) m.hands = true;
       if (e.posture === 'ground') m.posture = 'ground';
+      if (e.lean) m.lean = Math.max(m.lean || 0, e.lean);
+      if (e.assisted) m.assisted = true;
+      if (e.nearPartner) m.nearPartner = true;
     } else out.push({ ...e });
   }
   return out.sort((a, b) => a.t0 - b.t0);
@@ -378,13 +416,15 @@ export const RULE_TEXT = {
   tumble: '附錄一 B：側手翻、前後滾翻、倒立可以；軟翻、手翻、空翻、無手側翻不可。臀部過頭的承重技巧不可連接其他技巧。',
   floor: '附錄一 B.4：沒有先用手或腳承重，不可直接落在膝、大腿、背或坐地。',
   lift: '附錄一 C、D：支撐者要一直接觸地面；不可拋、不可 elevator 或伸直托舉。',
+  partner: '附錄一 C：雙人或團體的技巧，支撐者要一直接觸地面；被支撐的人沒有接觸地面時，不可做臀部過頭的翻轉；不可拋。',
+  o_partner: '各類型安全規則 B（所有組別）：被支撐的人高過肩膀時至少一位支撐者要接觸地面；臀部過頭的翻轉要持續接觸到回到地面；不可越過他人或在他人下方做臀部過頭的翻轉。',
   o_tumble: '各類型安全規則 A（所有組別）：有手撐的騰空翻轉最多連續兩個；無手撐的騰空翻轉限轉體一圈以內、不可連接另一個無手撐騰空技巧；不可越過他人或在他人下方做臀部過頭的翻轉；手上持物時不可做有手撐的騰空翻轉。',
   o_floor: '各類型安全規則 A4（所有組別）：騰空後不可用手和腳以外的部位著地。例外是肩、背或坐姿著地，而且騰空高度不超過臀部。',
   o_lift: '各類型安全規則 B、C（所有組別）：被舉的人高過肩膀時，至少一位支撐者要接觸地面；高過頭部時全程要有支撐者接觸；臀部過頭的翻轉要持續接觸到回到地面。爵士與嘻哈離開或被拋時，身體任何部位不可高過頭部，被拋後要以腳著地。',
   time: '一般規則 B：個人與雙人最長 1 分 30 秒，團體小組與團體最長 2 分鐘；超過 5 秒開始扣分。',
 };
 
-const NAME = { jump: '跳躍', turn: '轉圈', tumble: '翻轉／倒立類', floor: '下地板', lift: '托舉' };
+const NAME = { jump: '跳躍', turn: '轉圈', tumble: '翻轉／倒立類', floor: '下地板', lift: '托舉', partner: '雙人接觸', onpartner: '雙人：在搭檔身上' };
 
 export function analyze(poseData, audio, opts = {}) {
   const numPeople = opts.numPeople || 2;
@@ -410,6 +450,8 @@ export function analyze(poseData, audio, opts = {}) {
   const tumbles = events.filter((e) => e.type === 'tumble');
   events = events.filter((e) => !(e.type === 'turn' && tumbles.some((u) => e.t0 <= u.t1 + 0.5 && e.t1 >= u.t0 - 0.5)));
   events = events.filter((e) => !(e.type === 'turn' && lifts.some((l) => e.t0 <= l.t1 + 0.6 && e.t1 >= l.t0 - 0.6)));
+  // 托舉當中的「雙人接觸」是同一件事，不重複列
+  events = events.filter((e) => !((e.type === 'partner' || e.type === 'onpartner') && lifts.some((l) => e.t0 <= l.t1 + 0.2 && e.t1 >= l.t0 - 0.2 && Math.min(e.t1, l.t1) - Math.max(e.t0, l.t0) > 0.4 * (e.t1 - e.t0))));
   const turns = events.filter((e) => e.type === 'turn');
   events = events.filter((e) => !(e.type === 'jump' && (e.height || 0) < 0.7 && turns.some((u) => e.t0 >= u.t0 - 0.1 && e.t1 <= u.t1 + 0.1)));
   // 只有一格的跳躍訊號太弱，不列
@@ -447,12 +489,14 @@ export function analyze(poseData, audio, opts = {}) {
       const SHAPE = { tuck: '屈腿跳（兩膝彎曲）', split: '分腿或跨跳（兩腿張開、腿伸直）', splitBent: '跨跳，有一腿彎曲', straight: '直體小跳' };
       e.name = '跳躍：' + (e.shape2 ? '兩人形狀不同' : SHAPE[e.shape].replace(/（.*/, ''));
       e.detail = `看起來像${e.shape2 ? SHAPE[e.shape] + '／' + SHAPE[e.shape2] : SHAPE[e.shape]}，滯空約 ${e.air} 秒`;
+      if (e.assisted) { e.name = '雙人：扶助跳躍'; e.rule = general ? 'partner' : 'o_partner'; e.notes.unshift('跳的時候跟搭檔有接觸，看起來是搭檔扶或帶的跳。確認不是被拋出去，落地是自己的腳先著地。'); }
       if (e.spin >= 0.35) { e.notes.push(`空中身體朝向轉了約 ${Math.round(e.spin * 360)} 度，可能有空中轉體。`); if (general) e.level = 'flag'; }
       if (general) { e.rule = 'jump'; e.notes.push('確認不是 switch leap 或 C jump，空中沒有轉體、沒有仰頭。'); }
       else { e.rule = null; e.level = 'info'; e.notes.push('公開組的主要規則沒有限制跳躍的種類，列出來只是讓你知道位置。'); }
     } else if (e.type === 'tumble') {
       e.name = e.hands === false ? '翻轉：看起來沒有手撐' : e.hands === true ? '翻轉／倒立：有手撐' : '翻轉／倒立類';
       e.detail = e.hands === false ? '臀部高過頭、兩腳離地，手沒有碰地' : e.hands === true ? '臀部高過頭，手有撐地' : '臀部高過頭、兩腳離地；手有沒有撐地看不清楚';
+      if (e.nearPartner && numPeople > 1) e.notes.push(general ? '翻轉時離搭檔很近。確認沒有越過搭檔或靠搭檔支撐著翻。' : '翻轉時離搭檔很近。不可越過他人或在他人下方做臀部過頭的翻轉。');
       if (e.hands === false) { e.notes.push(general ? '看起來是沒有用手撐的翻轉。一般組不允許無手側翻、空翻這類動作，請優先確認。' : '看起來是沒有用手撐的騰空翻轉，確認轉體在一圈以內、沒有連接另一個無手翻轉。'); if (general) e.level = 'flag'; }
       e.rule = general ? 'tumble' : 'o_tumble';
       e.notes.push(general ? '確認是允許的動作（側手翻、滾翻、倒立），而且前後沒有緊接其他技巧。' : '確認連續翻轉沒有超過兩個；無手的騰空翻轉沒有連接、沒有越過另一位舞者。');
@@ -461,6 +505,15 @@ export function analyze(poseData, audio, opts = {}) {
       if (e.descent != null && e.descent < 0.34) { e.detail = `從站姿到低位約 ${e.descent.toFixed(1)} 秒`; e.notes.push('下去得很快，確認有先用腳或手承重，不是直接跪或坐下去。'); }
       else { e.detail = e.descent != null ? `從站姿到低位約 ${e.descent.toFixed(1)} 秒` : '低位動作'; e.level = 'info'; e.notes.push('下地板速度看起來有控制。'); }
       e.name = e.posture === 'ground' ? '下地板：坐或躺' : '下地板：跪或蹲';
+    } else if (e.type === 'partner') {
+      e.rule = general ? 'partner' : 'o_partner';
+      const sec = (e.t1 - e.t0).toFixed(1);
+      if (e.lean >= 35) { e.name = '雙人：互相依靠或拉撐'; e.detail = `兩人有接觸約 ${sec} 秒，上身最多傾斜約 ${e.lean} 度`; e.notes.push('看起來有把重心交給對方（下腰、後仰、拉手平衡這類）。確認支撐的人腳有踩穩，被支撐的人沒有離地翻轉。'); }
+      else { e.name = '雙人：接觸動作'; e.detail = `兩人有接觸約 ${sec} 秒`; e.level = 'info'; e.notes.push('兩人靠近並有手的接觸，看起來沒有明顯承重。'); }
+    } else if (e.type === 'onpartner') {
+      e.rule = general ? 'partner' : 'o_partner';
+      e.detail = `持續約 ${(e.t1 - e.t0).toFixed(1)} 秒`;
+      e.notes.push('一人在低位（跪、坐或躺），另一人的腳高過她的臀部，可能是踩、坐或撐在搭檔身上。確認低位的人有穩定接觸地面。');
     } else if (e.type === 'lift') {
       e.rule = general ? 'lift' : 'o_lift';
       const LV = { 1: '胸到肩的高度', 2: '肩到頭的高度', 3: '高過支撐者的頭' };
