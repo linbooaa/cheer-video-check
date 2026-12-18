@@ -5,7 +5,7 @@ import { analyze, analyzeAudio, RULE_TEXT, fmt } from './detect.js';
 const $ = (id) => document.getElementById(id);
 const fileIn = $('file'), startBtn = $('start'), player = $('player'), wv = $('worker-video');
 
-const state = { file: null, url: null, pose: null, audio: null, result: null, verdicts: {}, stop: false, busy: false, thumbQueue: [], thumbBusy: false, segEnd: null };
+const state = { filter: 'all', manual: [], file: null, url: null, pose: null, audio: null, result: null, verdicts: {}, stop: false, busy: false, thumbQueue: [], thumbBusy: false, segEnd: null };
 const WHO = ['A', 'B', 'C', 'D'];
 
 function showErr(msg) { const e = $('err'); e.textContent = msg; e.hidden = !msg; }
@@ -63,7 +63,7 @@ startBtn.addEventListener('click', async () => {
     });
     if (state.stop) { $('prog').hidden = true; return; }
     state.elapsed = (performance.now() - t0) / 1000;
-    state.verdicts = {};
+    state.verdicts = {}; state.manual = []; state.filter = 'all';
     if (state.audio) $('bpm').value = state.audio.bpm;
     compute();
     $('prog').hidden = true; $('intro').hidden = true;
@@ -87,13 +87,23 @@ $('bpm').addEventListener('input', () => { clearTimeout(bpmTimer); bpmTimer = se
 $('bpm-half').addEventListener('click', () => { $('bpm').value = (parseFloat($('bpm').value) / 2).toFixed(1); state.pose && compute(); });
 $('bpm-dbl').addEventListener('click', () => { $('bpm').value = (parseFloat($('bpm').value) * 2).toFixed(1); state.pose && compute(); });
 $('division').addEventListener('change', () => state.pose && compute());
-$('hide-info').addEventListener('change', () => state.result && renderList());
 
 const keyOf = (e) => `${e.type}@${e.t0.toFixed(1)}`;
-const LEVEL = { flag: '可能違規', check: '要確認', info: '參考' };
+const LEVEL = { flag: '可能違規', check: '要確認', info: '參考', manual: '教練標記' };
+// 工具抓到的事件，加上教練自己標的時間點
+const allEvents = () => [...state.result.events, ...state.manual].sort((a, b) => a.t0 - b.t0);
+const isVio = (e) => state.verdicts[keyOf(e)] === 'fix';
+
+$('mark').addEventListener('click', () => {
+  if (!state.result) return;
+  const t = player.currentTime || 0;
+  const e = { type: 'manual', manual: true, t0: Math.max(0, t - 0.6), t1: t + 0.6, name: '教練標記', level: 'flag', detail: '', who: [], notes: ['你自己標記的時間點。'], rule: null };
+  state.manual.push(e); state.verdicts[keyOf(e)] = 'fix';
+  renderCounts(); renderTimeline(); renderList();
+});
 
 function render() {
-  const { summary, events } = state.result;
+  const { summary } = state.result;
   $('summary').hidden = false; $('work').hidden = false;
   const m = summary.music;
   if (m) {
@@ -105,21 +115,35 @@ function render() {
   } else { $('v-music').textContent = '讀不到'; $('n-music').textContent = '影片沒有聲音，或瀏覽器解不開音軌'; }
   const bpm = parseFloat($('bpm').value);
   $('n-bpm').textContent = bpm ? `四拍 = ${(240 / bpm).toFixed(2)} 秒` : '沒有節拍就不會算間隔';
-  const nf = events.filter((e) => e.level === 'flag').length, nc = events.filter((e) => e.level === 'check').length, ni = events.filter((e) => e.level === 'info').length;
-  $('v-count').textContent = `${nf + nc} 處`;
-  $('n-count').textContent = `可能違規 ${nf}、要確認 ${nc}、參考 ${ni}`;
   const cov = summary.coverage.map((c) => Math.round(c * 100));
   $('v-cov').textContent = cov.map((c) => c + '%').join(' / ');
   $('n-cov').textContent = (Math.min(...cov) < 60 ? '偏低，可能漏抓比較多。拍近一點、光線亮一點會改善' : '比例越高，漏抓越少') + (state.elapsed ? `。這次分析花了 ${Math.round(state.elapsed)} 秒（${delegateInUse() === 'GPU' ? '顯示卡' : 'CPU'}）` : '');
-  renderTimeline(); renderList();
+  renderCounts(); renderTimeline(); renderList();
+}
+
+function renderCounts() {
+  const events = allEvents();
+  const nf = events.filter((e) => e.level === 'flag' && !e.manual).length, nc = events.filter((e) => e.level === 'check').length, ni = events.filter((e) => e.level === 'info').length;
+  const nv = events.filter(isVio).length;
+  $('v-count').textContent = `${nf + nc} 處`;
+  $('n-count').textContent = `可能違規 ${nf}、要確認 ${nc}、參考 ${ni}` + (nv ? `。你標為違規 ${nv} 處` : '');
+  const box = $('filters'); box.textContent = '';
+  const defs = [['all', '全部', events.length], ['flag', '可能違規', nf], ['check', '要確認', nc], ['info', '參考', ni], ['vio', '我標的違規', nv]];
+  for (const [val, label, n] of defs) {
+    const b = document.createElement('button');
+    b.className = 'chip' + (val === 'flag' || val === 'vio' ? ' red' : '');
+    b.textContent = `${label} ${n}`; b.setAttribute('aria-pressed', state.filter === val ? 'true' : 'false');
+    b.addEventListener('click', () => { state.filter = val; renderCounts(); renderList(); });
+    box.appendChild(b);
+  }
 }
 
 function renderTimeline() {
   const tl = $('tl'); const dur = player.duration || state.pose.duration;
   tl.querySelectorAll('.mk').forEach((n) => n.remove());
-  for (const e of state.result.events) {
+  for (const e of allEvents()) {
     const d = document.createElement('div');
-    d.className = 'mk ' + e.level;
+    d.className = 'mk ' + e.level + (isVio(e) ? ' vfix' : '');
     d.style.left = (e.t0 / dur * 100) + '%';
     d.style.width = Math.max(0.4, (e.t1 - e.t0) / dur * 100) + '%';
     d.title = `${fmt(e.t0)} ${e.name}`;
@@ -149,24 +173,24 @@ function playSeg(e, rate) {
 
 function renderList() {
   const list = $('list'); list.textContent = '';
-  const hideInfo = $('hide-info').checked;
-  const evs = state.result.events.filter((e) => !(hideInfo && e.level === 'info'));
+  const f = state.filter;
+  const evs = allEvents().filter((e) => f === 'all' || (f === 'vio' ? isVio(e) : f === 'flag' ? (e.level === 'flag' && !e.manual) : e.level === f));
   if (!evs.length) {
     const p = document.createElement('p'); p.className = 'muted';
-    p.textContent = state.result.events.length ? '沒有需要確認的項目。取消勾選可以看參考項目。' : '這段影片沒有抓到技巧動作。可能是舞者太小、太暗，或影片不是全身入鏡。';
+    p.textContent = allEvents().length ? (f === 'vio' ? '你還沒有標任何違規。在每一筆按「違規」，或播到某個時間點按影片下方的標記按鈕。' : '這個分類沒有項目。') : '這段影片沒有抓到技巧動作。可能是舞者太小、太暗，或影片不是全身入鏡。';
     list.appendChild(p); return;
   }
   state.thumbQueue = [];
   for (const e of evs) {
     const k = keyOf(e);
     const card = document.createElement('article');
-    card.className = 'ev ' + e.level + (state.verdicts[k] === 'ok' ? ' done-ok' : state.verdicts[k] === 'miss' ? ' done-miss' : '');
+    card.className = 'ev ' + e.level + (state.verdicts[k] === 'ok' ? ' done-ok' : state.verdicts[k] === 'miss' ? ' done-miss' : state.verdicts[k] === 'fix' ? ' done-fix' : '');
     const top = document.createElement('div'); top.className = 'top';
-    const pill = document.createElement('span'); pill.className = 'pill ' + e.level; pill.textContent = LEVEL[e.level];
+    const pill = document.createElement('span'); pill.className = 'pill ' + e.level; pill.textContent = e.manual ? LEVEL.manual : LEVEL[e.level];
     const time = document.createElement('span'); time.className = 'time'; time.textContent = `${fmt(e.t0)}–${fmt(e.t1)}`;
     const name = document.createElement('strong'); name.textContent = e.name;
     const det = document.createElement('span'); det.className = 'muted small';
-    det.textContent = [e.detail, '舞者 ' + e.who.map((w) => WHO[w] || w).sort().join('、'), e.gapBeats != null ? `距前一個技巧 ${e.gapBeats} 拍` : null].filter(Boolean).join('　');
+    det.textContent = [e.detail, e.who.length ? '舞者 ' + e.who.map((w) => WHO[w] || w).sort().join('、') : null, e.gapBeats != null ? `距前一個技巧 ${e.gapBeats} 拍` : null].filter(Boolean).join('　');
     top.append(pill, time, name, det);
     card.appendChild(top);
 
@@ -190,9 +214,14 @@ function renderList() {
     const b1 = document.createElement('button'); b1.className = 'btn'; b1.textContent = '播放這段'; b1.addEventListener('click', () => playSeg(e, 1));
     const b2 = document.createElement('button'); b2.className = 'btn'; b2.textContent = '慢動作'; b2.addEventListener('click', () => playSeg(e, 0.4));
     const seg = document.createElement('div'); seg.className = 'seg'; seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', '你的判斷');
-    for (const [val, label] of [['ok', '沒問題'], ['fix', '要改'], ['miss', '抓錯了']]) {
+    if (e.manual) {
+      const b = document.createElement('button'); b.textContent = '移除這筆標記';
+      b.addEventListener('click', () => { state.manual = state.manual.filter((x) => x !== e); delete state.verdicts[k]; renderCounts(); renderTimeline(); renderList(); });
+      seg.appendChild(b);
+    } else for (const [val, label] of [['fix', '違規'], ['ok', '沒問題'], ['miss', '抓錯了']]) {
       const b = document.createElement('button'); b.textContent = label; b.setAttribute('aria-pressed', state.verdicts[k] === val ? 'true' : 'false');
-      b.addEventListener('click', () => { state.verdicts[k] = state.verdicts[k] === val ? undefined : val; renderList(); });
+      if (val === 'fix') b.className = 'vio';
+      b.addEventListener('click', () => { state.verdicts[k] = state.verdicts[k] === val ? undefined : val; renderCounts(); renderTimeline(); renderList(); });
       seg.appendChild(b);
     }
     acts.append(b1, b2, seg);
@@ -245,15 +274,15 @@ async function pumpThumbs() {
 }
 
 function summaryText() {
-  const { summary, events } = state.result; const L = [];
+  const { summary } = state.result; const events = allEvents(); const L = [];
   L.push(`啦啦舞影片自查｜${$('event').selectedOptions[0].textContent.replace(/（.*/, '')}｜${$('division').value === 'general' ? '一般組' : '公開組'}`);
   if (summary.music) L.push(`音樂長度 ${summary.music.length} 秒（上限 ${summary.music.limit} 秒）`);
   const bpm = parseFloat($('bpm').value); if (bpm) L.push(`節拍 ${bpm} BPM`);
   L.push('');
-  const V = { ok: '沒問題', fix: '要改', miss: '抓錯了' };
+  const V = { ok: '沒問題', fix: '違規', miss: '抓錯了' };
   for (const e of events) {
     if (e.level === 'info' && !state.verdicts[keyOf(e)]) continue;
-    L.push(`[${LEVEL[e.level]}] ${fmt(e.t0)}–${fmt(e.t1)} ${e.name}${e.detail ? '（' + e.detail + '）' : ''}${state.verdicts[keyOf(e)] ? ' → ' + V[state.verdicts[keyOf(e)]] : ''}`);
+    L.push(`[${e.manual ? LEVEL.manual : LEVEL[e.level]}] ${fmt(e.t0)}–${fmt(e.t1)} ${e.name}${e.detail ? '（' + e.detail + '）' : ''}${state.verdicts[keyOf(e)] ? ' → ' + V[state.verdicts[keyOf(e)]] : ''}`);
     for (const n of e.notes) L.push('  ・' + n);
   }
   L.push('', '僅供教練自查，實際認定以協會規則原文和現場裁判為準。');

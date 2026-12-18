@@ -169,6 +169,14 @@ a{color:var(--accent)}
 .seg button{border:0;background:transparent;padding:5px 10px;font-size:14px;cursor:pointer;border-left:1px solid var(--line)}
 .seg button:first-child{border-left:0}
 .seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+.filters{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border:1px solid var(--line);border-radius:999px;padding:4px 12px;background:var(--panel);cursor:pointer;font-size:14px;font-variant-numeric:tabular-nums}
+.chip[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip.red[aria-pressed="true"]{background:var(--flag);border-color:var(--flag);color:var(--panel)}
+.ev.done-fix{border-color:var(--flag);border-left-color:var(--flag);background:var(--flag-bg)}
+.seg button.vio[aria-pressed="true"]{background:var(--flag);color:var(--panel)}
+.tl .mk.vfix{background:var(--flag);opacity:1;box-shadow:0 0 0 2px var(--ink)}
+.markbtn{border-color:var(--flag);color:var(--flag);font-weight:700}
 .copybox{width:100%;min-height:140px;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--panel);font:inherit;font-size:14px}
 @media (max-width:860px){.work{grid-template-columns:1fr}.player{position:static}}
 </style>
@@ -177,11 +185,12 @@ a{color:var(--accent)}
     <video id="player" controls playsinline preload="metadata"></video>
     <div class="tl" id="tl" role="slider" aria-label="時間軸" tabindex="0"><div class="now" id="tl-now"></div></div>
     <div class="legend"><span><span class="pill flag">可能違規</span> 請優先看</span><span><span class="pill check">要確認</span> 技巧動作</span><span><span class="pill info">參考</span> 多半沒事</span></div>
-    <p class="small muted" style="margin:0">舞者 A、B 是工具自己編的，兩人交叉換位後可能會對調。</p>
+    <button class="btn markbtn" id="mark">在目前播放的時間標記違規</button>
+    <p class="small muted" style="margin:0">工具沒抓到的地方，播到那裡按上面這顆就能自己加一筆。舞者 A、B 是工具自己編的，兩人交叉換位後可能會對調。</p>
   </div>
   <div>
     <div class="tools" style="margin-bottom:12px">
-      <label class="small"><input type="checkbox" id="hide-info"> 只看需要確認的</label>
+      <div class="filters" id="filters" role="group" aria-label="篩選清單"></div>
       <button class="btn" id="copy">複製結果文字</button>
     </div>
     <textarea id="copybox" class="copybox" hidden readonly aria-label="結果文字"></textarea>
