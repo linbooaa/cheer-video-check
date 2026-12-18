@@ -3,6 +3,10 @@ import { FilesetResolver, PoseLandmarker } from '../mp/vision_bundle.mjs';
 
 let landmarkerPromise = null;
 let landmarkerPoses = 0;
+let preferDelegate = 'GPU';
+let usedDelegate = '';
+export const delegateInUse = () => usedDelegate;
+export function setDelegate(d) { if (d !== preferDelegate) { preferDelegate = d; landmarkerPromise = null; } }
 
 export async function getLandmarker(numPoses) {
   if (landmarkerPromise && landmarkerPoses === numPoses) return landmarkerPromise;
@@ -15,14 +19,20 @@ export async function getLandmarker(numPoses) {
     const bin = atob(pack.data);
     const model = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) model[i] = bin.charCodeAt(i);
-    return PoseLandmarker.createFromOptions(fileset, {
-      baseOptions: { modelAssetBuffer: model, delegate: 'CPU' },
+    const make = (delegate) => PoseLandmarker.createFromOptions(fileset, {
+      baseOptions: { modelAssetBuffer: model, delegate },
       runningMode: 'IMAGE',
       numPoses,
       minPoseDetectionConfidence: 0.3,
       minPosePresenceConfidence: 0.3,
       minTrackingConfidence: 0.3,
     });
+    // 先試顯示卡（快很多），不行再退回 CPU
+    if (preferDelegate !== 'CPU') {
+      try { const g = await make('GPU'); usedDelegate = 'GPU'; return g; } catch (e) { /* 退回 CPU */ }
+    }
+    usedDelegate = 'CPU';
+    return make('CPU');
   })();
   return landmarkerPromise;
 }
@@ -46,7 +56,7 @@ export async function extractPoses(video, opts = {}) {
   const t1 = Math.min(opts.t1 || Infinity, video.duration);
   const onProgress = opts.onProgress || (() => {});
   const shouldStop = opts.shouldStop || (() => false);
-  const lm = await getLandmarker(numPoses);
+  let lm = await getLandmarker(numPoses);
 
   const W = video.videoWidth, H = video.videoHeight;
   const work = document.createElement('canvas');
@@ -93,13 +103,17 @@ export async function extractPoses(video, opts = {}) {
     ]));
   };
 
-  const total = Math.max(1, Math.floor((t1 - t0) * fps));
-  for (let i = 0; i <= total; i++) {
-    if (shouldStop()) break;
-    const t = t0 + i / fps;
-    if (t > t1) break;
-    await seekTo(video, t);
+  // 顯示卡如果其實是軟體模擬（比 CPU 還慢），先量一下，太慢就換回 CPU
+  if (delegateInUse() === 'GPU') {
+    await seekTo(video, t0 + (Math.min(t1, video.duration) - t0) * 0.5);
+    runDetect({ x: 0, y: 0, w: W, h: H }, false);            // 第一次含初始化，不算
+    const s0 = performance.now();
+    runDetect({ x: 0, y: 0, w: W, h: H }, false); runDetect({ x: 0, y: 0, w: W, h: H }, false);
+    if ((performance.now() - s0) / 2 > 140) { setDelegate('CPU'); lm = await getLandmarker(numPoses); }
+  }
 
+  // 處理目前顯示在 video 上的那一格
+  const processFrame = (t) => {
     const gray = grayOf();
     if (prevGray) { const [dx, dy] = shiftOf(prevGray, gray); camX += dx; camY += dy; }
     prevGray = gray;
@@ -142,8 +156,61 @@ export async function extractPoses(video, opts = {}) {
       misses++;
       if (misses >= 8) roi = null;
     }
-    if (i % 6 === 0) { onProgress(i / total, t); await new Promise((r2) => setTimeout(r2, 0)); }
+  };
+
+  const span = Math.max(1e-3, t1 - t0);
+  let nextT = t0;
+  let stalled = false;
+
+  // 快的做法：讓影片照順序往前播，每到一個取樣時間就暫停、分析、再繼續。
+  // 逐格跳轉（seek）每次都要從關鍵影格重新解碼，會慢好幾倍。
+  if (!opts.forceSeek && 'requestVideoFrameCallback' in HTMLVideoElement.prototype) {
+    await seekTo(video, t0);
+    const prevRate = video.playbackRate, prevMuted = video.muted;
+    video.muted = true; video.playbackRate = opts.rate || 3;
+    await new Promise((resolve) => {
+      let done = false, lastFrameAt = performance.now(), count = 0;
+      const finish = () => {
+        if (done) return; done = true;
+        clearInterval(watch); video.removeEventListener('ended', finish); video.pause(); resolve();
+      };
+      const onFrame = (now, meta) => {
+        if (done) return;
+        lastFrameAt = performance.now();
+        const t = meta.mediaTime;
+        if (shouldStop() || t > t1) return finish();
+        if (t + 1e-3 >= nextT) {
+          video.pause();
+          processFrame(t);
+          nextT = Math.max(nextT + 1 / fps, t + 0.5 / fps);
+          if (++count % 6 === 0) onProgress(Math.min(1, (t - t0) / span), t);
+          video.requestVideoFrameCallback(onFrame);
+          video.play().catch(() => { stalled = true; finish(); });
+        } else video.requestVideoFrameCallback(onFrame);
+      };
+      // 分頁在背景、或瀏覽器不肯播時不會有畫面回呼：改用逐格跳轉接手
+      const watch = setInterval(() => {
+        if (video.ended) return finish();
+        if (performance.now() - lastFrameAt > 4000) { stalled = true; finish(); }
+      }, 500);
+      video.addEventListener('ended', finish);
+      video.requestVideoFrameCallback(onFrame);
+      video.play().catch(() => { stalled = true; finish(); });
+    });
+    video.playbackRate = prevRate; video.muted = prevMuted;
+  } else stalled = true;
+
+  if (stalled && !shouldStop()) {
+    for (let i = 0; nextT <= t1; i++) {
+      if (shouldStop()) break;
+      await seekTo(video, nextT);
+      processFrame(nextT);
+      if (i % 6 === 0) { onProgress(Math.min(1, (nextT - t0) / span), nextT); await new Promise((r2) => setTimeout(r2, 0)); }
+      nextT += 1 / fps;
+    }
   }
   onProgress(1, t1);
-  return { fps, width: W, height: H, duration: video.duration, frames };
+  // 取樣時間以影片實際影格為準，回報實際的平均取樣率
+  const realFps = frames.length > 1 ? (frames.length - 1) / (frames[frames.length - 1].t - frames[0].t) : fps;
+  return { fps: +realFps.toFixed(3), width: W, height: H, duration: video.duration, frames };
 }

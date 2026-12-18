@@ -185,9 +185,9 @@ function analyzeTrack(ti, tracks, series, times, fps) {
         const upright = run.cnt ? run.up / run.cnt : 0;
         if (net >= 0.8 && dur > 0 && net / dur >= 0.55 && upright >= 0.6) {
           const onKnees = run.lowFrames > (run.last - run.start) * 0.6;
-          // 轉的時候一隻腳明顯抬起（passé 之類）才當成技巧性的轉；兩腳輪流踩地的算走位轉
+          // 一隻腳明顯抬起（passé 之類）、或連續轉一圈半以上，當成技巧性的轉；其餘算踩地的走位轉
           const oneFoot = run.cnt ? run.one / run.cnt : 0;
-          ev.push({ type: 'turn', t0: T(run.start), t1: T(run.last), rotations: Math.round(net * 4) / 4, onKnees, oneFoot: +oneFoot.toFixed(2), kind: onKnees ? 'knee' : oneFoot >= 0.3 ? 'pirouette' : 'step' });
+          ev.push({ type: 'turn', t0: T(run.start), t1: T(run.last), rotations: Math.round(net * 4) / 4, onKnees, oneFoot: +oneFoot.toFixed(2), kind: onKnees ? 'knee' : (oneFoot >= 0.3 || net >= 1.5) ? 'pirouette' : 'step' });
         }
       }
       run = null;

@@ -1,5 +1,5 @@
 // 頁面邏輯：讀檔、跑分析、畫結果、讓教練逐段確認。
-import { extractPoses } from './pose.js';
+import { extractPoses, delegateInUse } from './pose.js';
 import { analyze, analyzeAudio, RULE_TEXT, fmt } from './detect.js';
 
 const $ = (id) => document.getElementById(id);
@@ -62,6 +62,7 @@ startBtn.addEventListener('click', async () => {
       },
     });
     if (state.stop) { $('prog').hidden = true; return; }
+    state.elapsed = (performance.now() - t0) / 1000;
     state.verdicts = {};
     if (state.audio) $('bpm').value = state.audio.bpm;
     compute();
@@ -109,7 +110,7 @@ function render() {
   $('n-count').textContent = `可能違規 ${nf}、要確認 ${nc}、參考 ${ni}`;
   const cov = summary.coverage.map((c) => Math.round(c * 100));
   $('v-cov').textContent = cov.map((c) => c + '%').join(' / ');
-  $('n-cov').textContent = Math.min(...cov) < 60 ? '偏低，可能漏抓比較多。拍近一點、光線亮一點會改善' : '比例越高，漏抓越少';
+  $('n-cov').textContent = (Math.min(...cov) < 60 ? '偏低，可能漏抓比較多。拍近一點、光線亮一點會改善' : '比例越高，漏抓越少') + (state.elapsed ? `。這次分析花了 ${Math.round(state.elapsed)} 秒（${delegateInUse() === 'GPU' ? '顯示卡' : 'CPU'}）` : '');
   renderTimeline(); renderList();
 }
 
