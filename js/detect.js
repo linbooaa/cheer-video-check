@@ -305,7 +305,16 @@ function analyzeTrack(ti, tracks, series, times, fps) {
     for (let i = s; i <= e; i++) { if (contact[i]) ls.push(lean[i]); if (merged[i]) mg++; if (together[i]) tot++; }
     // 傾斜角度看持續的值，不看單一格（兩人重疊時骨架常會亂跳）
     mx = ls.length >= 3 ? quantile(ls, 0.7) : 0;
-    ev.push({ type: 'partner', t0: T(s), t1: T(e), lean: Math.round(mx), overlap: mg / Math.max(1, tot) > 0.5 });
+    // 這段裡看得到的那個人在做什麼：腳離地多久、有沒有倒過來、是不是一高一低
+    let up = 0, upMax = 0, invN = 0, lowN = 0, highN = 0;
+    for (let i = s; i <= e; i++) {
+      if (air[i]) { up++; upMax = Math.max(upMax, up); } else if (track[i]) up = 0;
+      if (inv[i]) invN++;
+      if (track[i] && hipH[i] != null) { if (hipH[i] < 0.8) lowN++; else if (hipH[i] > 1.15) highN++; }
+    }
+    const span = e - s + 1;
+    const sub = invN >= 2 ? 'inverted' : upMax / fps >= 0.45 ? 'offground' : null;
+    ev.push({ type: 'partner', sub, offSec: +(upMax / fps).toFixed(1), lowFrac: lowN / span, highFrac: highN / span, t0: T(s), t1: T(e), lean: Math.round(mx), overlap: mg / Math.max(1, tot) > 0.5 });
   }
   for (const [s, e] of runs(onLow, minF(0.3), times, 0.6)) {
     if (T(e) - T(s) < 0.4) continue;
@@ -351,6 +360,7 @@ function mergeAcrossPeople(perTrack) {
       if (e.lean) m.lean = Math.max(m.lean || 0, e.lean);
       if (e.assisted) m.assisted = true;
       if (e.overlap === false) m.overlap = false;
+      if (e.type === 'partner') { if (e.sub === 'inverted' || (e.sub && !m.sub)) m.sub = e.sub; m.offSec = Math.max(m.offSec || 0, e.offSec || 0); if (m.lowFrac > 0.5 && e.highFrac > 0.5 || m.highFrac > 0.5 && e.lowFrac > 0.5) m.levels = true; }
       if (e.nearPartner) m.nearPartner = true;
     } else out.push({ ...e });
   }
@@ -360,6 +370,7 @@ function mergeAcrossPeople(perTrack) {
     const m = e.type === 'partner' ? fused.find((o) => o.type === 'partner' && e.t0 <= o.t1 + 0.3 && Math.max(o.t1, e.t1) - o.t0 <= 6) : null;
     if (m) {
       m.t1 = Math.max(m.t1, e.t1); m.lean = Math.max(m.lean || 0, e.lean || 0);
+      if (e.sub === 'inverted' || (e.sub && !m.sub)) m.sub = e.sub; m.offSec = Math.max(m.offSec || 0, e.offSec || 0); if (e.levels) m.levels = true;
       if (e.overlap === false) m.overlap = false;
       e.who.forEach((w) => { if (!m.who.includes(w)) m.who.push(w); });
     } else fused.push(e);
@@ -538,7 +549,10 @@ export function analyze(poseData, audio, opts = {}) {
     } else if (e.type === 'partner') {
       e.rule = general ? 'partner' : 'o_partner';
       const sec = (e.t1 - e.t0).toFixed(1);
-      if (e.lean >= 35) { e.name = '雙人：互相依靠或拉撐'; e.detail = `兩人有接觸約 ${sec} 秒，上身最多傾斜約 ${e.lean} 度`; e.notes.push('看起來有把重心交給對方（下腰、後仰、拉手平衡這類）。確認支撐的人腳有踩穩，被支撐的人沒有離地翻轉。'); }
+      if (e.sub === 'inverted') { e.name = '雙人：搭檔扶著的倒立或翻轉'; e.detail = `兩人有接觸約 ${sec} 秒，其中一人臀部高過頭`; e.notes.push(general ? '接觸搭檔的時候有人倒過來。確認倒過來的人手或腳有撐在地上；被支撐的人沒有接觸地面時不可做臀部過頭的翻轉。' : '接觸搭檔的時候有人倒過來。臀部過頭的翻轉要持續接觸到回到地面，不可越過他人或在他人下方做。'); }
+      else if (e.sub === 'offground') { e.name = '雙人：被搭檔帶離地面'; e.detail = `兩人有接觸約 ${sec} 秒，其中一人雙腳離地約 ${e.offSec} 秒`; e.notes.push(general ? '離地的時間比自己跳起來久，看起來是被搭檔抱、托或帶起來。確認支撐的人腳一直在地上、高度沒有過頭、放下來不是用拋的。' : '離地的時間比自己跳起來久，看起來是被搭檔抱、托或帶起來。高過肩膀時支撐者要接觸地面。'); }
+      else if (e.lean < 35 && e.levels && !e.overlap) { e.name = '雙人：一高一低的接觸'; e.detail = `兩人有接觸約 ${sec} 秒，一人站著、一人在低位`; e.level = 'info'; e.notes.push('一人站、一人跪或坐，手有接觸，像是拉起來、扶下去或高低造型。'); }
+      else if (e.lean >= 35) { e.name = '雙人：互相依靠或拉撐'; e.detail = `兩人有接觸約 ${sec} 秒，上身最多傾斜約 ${e.lean} 度`; e.notes.push('看起來有把重心交給對方（下腰、後仰、拉手平衡這類）。確認支撐的人腳有踩穩，被支撐的人沒有離地翻轉。'); }
       else if (e.overlap) { e.name = '雙人：貼身或重疊的動作'; e.detail = `兩人貼在一起約 ${sec} 秒`; e.notes.push(general ? '兩人貼得很近或前後重疊，工具分不出誰在做什麼，雙人技巧常常就在這種時候。請自己播這段確認：支撐的人腳一直在地上、被支撐的人沒有離地翻轉、沒有拋。' : '兩人貼得很近或前後重疊，工具分不出誰在做什麼，雙人技巧常常就在這種時候。請自己播這段確認有沒有高過肩膀的支撐或臀部過頭的翻轉。'); }
       else { e.name = '雙人：接觸動作'; e.detail = `兩人有接觸約 ${sec} 秒`; e.level = 'info'; e.notes.push('兩人靠近並有手的接觸，看起來沒有明顯承重。'); }
     } else if (e.type === 'onpartner') {
