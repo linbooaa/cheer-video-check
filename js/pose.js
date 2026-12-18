@@ -113,10 +113,13 @@ export async function extractPoses(video, opts = {}) {
   }
 
   // 處理目前顯示在 video 上的那一格
-  const processFrame = (t) => {
-    const gray = grayOf();
-    if (prevGray) { const [dx, dy] = shiftOf(prevGray, gray); camX += dx; camY += dy; }
-    prevGray = gray;
+  const processFrame = (t, fill) => {
+    // fill：事後補格，時間不是照順序的，鏡頭位移留到最後用前後格內插
+    if (!fill) {
+      const gray = grayOf();
+      if (prevGray) { const [dx, dy] = shiftOf(prevGray, gray); camX += dx; camY += dy; }
+      prevGray = gray;
+    }
 
     const full = { x: 0, y: 0, w: W, h: H };
     const useRoi = roi && roi.w < W * 0.72 && !(misses >= 2 && misses % 2 === 0);
@@ -126,7 +129,7 @@ export async function extractPoses(video, opts = {}) {
       const alt = runDetect(full, false);
       if (alt.length > poses.length) poses = alt;
     }
-    frames.push({ t: +t.toFixed(3), cam: [+camX.toFixed(4), +camY.toFixed(4)], p: poses });
+    frames.push({ t: +t.toFixed(3), cam: fill ? null : [+camX.toFixed(4), +camY.toFixed(4)], p: poses });
 
     if (poses.length) {
       misses = 0;
@@ -210,6 +213,32 @@ export async function extractPoses(video, opts = {}) {
     }
   }
   onProgress(1, t1);
+  // 順序播放時瀏覽器偶爾會一次跳過好幾格（Safari 比較常見）：把空隙用逐格跳轉補起來
+  if (!shouldStop() && frames.length > 1) {
+    frames.sort((a, b) => a.t - b.t);
+    const holes = [];
+    for (let i = 1; i < frames.length; i++) {
+      const gap = frames[i].t - frames[i - 1].t;
+      if (gap > 1.8 / fps) { const k = Math.round(gap * fps) - 1; for (let j = 1; j <= k; j++) holes.push(frames[i - 1].t + gap * j / (k + 1)); }
+    }
+    if (frames[0].t - t0 > 1.8 / fps) for (let t = t0; t < frames[0].t - 0.5 / fps; t += 1 / fps) holes.push(t);
+    roi = null; misses = 0;
+    for (let i = 0; i < holes.length && !shouldStop(); i++) {
+      await seekTo(video, holes[i]);
+      processFrame(holes[i], true);
+      if (i % 6 === 0) { onProgress(1, holes[i]); await new Promise((r2) => setTimeout(r2, 0)); }
+    }
+    frames.sort((a, b) => a.t - b.t);
+    for (let i = 0; i < frames.length; i++) {
+      if (frames[i].cam) continue;
+      let a = i - 1, b = i + 1;
+      while (a >= 0 && !frames[a].cam) a--;
+      while (b < frames.length && !frames[b].cam) b++;
+      const A = a >= 0 ? frames[a] : null, B = b < frames.length ? frames[b] : null;
+      if (A && B) { const w = (frames[i].t - A.t) / Math.max(1e-6, B.t - A.t); frames[i].cam = [+(A.cam[0] + (B.cam[0] - A.cam[0]) * w).toFixed(4), +(A.cam[1] + (B.cam[1] - A.cam[1]) * w).toFixed(4)]; }
+      else frames[i].cam = (A || B || { cam: [0, 0] }).cam.slice();
+    }
+  }
   // 取樣時間以影片實際影格為準，回報實際的平均取樣率
   const realFps = frames.length > 1 ? (frames.length - 1) / (frames[frames.length - 1].t - frames[0].t) : fps;
   return { fps: +realFps.toFixed(3), width: W, height: H, duration: video.duration, frames };

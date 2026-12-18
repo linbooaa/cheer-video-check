@@ -85,10 +85,12 @@ function rollingStat(vals, i, half, fn) {
 }
 
 // 把布林序列變成區段，容許中間缺幾格
-function runs(flags, maxGap) {
+function runs(flags, maxGap, times, maxSec) {
   const out = [];
   let s = -1, e = -1;
   for (let i = 0; i < flags.length; i++) {
+    // 兩格之間隔太久（影片取樣有洞）就不當成同一段
+    if (flags[i] && s >= 0 && times && times[i] - times[e] > maxSec) { out.push([s, e]); s = -1; }
     if (flags[i]) { if (s < 0) s = i; e = i; }
     else if (s >= 0 && i - e > maxGap) { out.push([s, e]); s = -1; }
   }
@@ -144,7 +146,7 @@ function analyzeTrack(ti, tracks, series, times, fps) {
   const minF = (sec) => Math.max(1, Math.round(sec * fps));
 
   // 托舉
-  const liftRuns = runs(elevated, minF(0.3)).filter(([s, e]) => e - s + 1 >= minF(0.5));
+  const liftRuns = runs(elevated, minF(0.3), times, 0.6).filter(([s, e]) => T(e) - T(s) + 1 / fps >= 0.5);
   for (const [s, e] of liftRuns) {
     let overShoulder = 0;
     for (let i = s; i <= e; i++) if (above[i]) overShoulder++;
@@ -153,9 +155,9 @@ function analyzeTrack(ti, tracks, series, times, fps) {
   const inLift = (i) => liftRuns.some(([s, e]) => i >= s - 3 && i <= e + 3);
 
   // 跳躍：兩腳離地 0.12–0.9 秒，而且起跳前、落地後腳都回到地板線附近
-  for (const [s, e] of runs(air, 1)) {
+  for (const [s, e] of runs(air, 1, times, 2.5 / fps)) {
     if (inLift(s) || inLift(e)) continue;
-    const dur = (e - s + 1) / fps;
+    const dur = T(e) - T(s) + 1 / fps;
     if (dur < 0.12 || dur > 0.9) continue;
     const near = (from, to) => {
       for (let i = from; i <= to; i++) if (i >= 0 && i < n && track[i] && S[i] && (floor[i] - track[i].ankLow) / S[i] < 0.2) return true;
@@ -171,7 +173,7 @@ function analyzeTrack(ti, tracks, series, times, fps) {
   }
 
   // 翻轉、倒立類
-  for (const [s, e] of runs(inv, minF(0.2))) {
+  for (const [s, e] of runs(inv, minF(0.2), times, 0.5)) {
     if (e - s + 1 < 2) continue;
     ev.push({ type: 'tumble', t0: T(s), t1: T(e) });
   }
