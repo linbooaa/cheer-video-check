@@ -37,10 +37,26 @@ export async function getLandmarker(numPoses) {
   return landmarkerPromise;
 }
 
-function seekTo(video, t) {
+// 跳到指定時間，並等到那一格真的畫出來。
+// 有些瀏覽器（Safari）會先通知「跳好了」，畫面卻還停在上一格，這時截到的圖會對不上時間。
+let frameCbState = 'unknown'; // unknown | works | useless
+let frameCbMisses = 0;
+export function seekTo(video, t) {
   return new Promise((resolve) => {
-    const done = () => { video.removeEventListener('seeked', done); resolve(); };
-    video.addEventListener('seeked', done);
+    let settled = false, seeked = false, gotFrame = false;
+    const finish = () => { if (!settled) { settled = true; resolve(); } };
+    const useCb = frameCbState !== 'useless' && typeof video.requestVideoFrameCallback === 'function';
+    if (useCb) video.requestVideoFrameCallback(() => { gotFrame = true; frameCbState = 'works'; frameCbMisses = 0; if (seeked) finish(); });
+    const onSeeked = () => {
+      video.removeEventListener('seeked', onSeeked);
+      seeked = true;
+      if (!useCb || gotFrame) return finish();
+      setTimeout(() => {
+        if (!gotFrame && frameCbState !== 'works' && ++frameCbMisses >= 4) frameCbState = 'useless';
+        finish();
+      }, frameCbState === 'works' ? 300 : 120);
+    };
+    video.addEventListener('seeked', onSeeked);
     video.currentTime = t;
   });
 }
@@ -167,7 +183,8 @@ export async function extractPoses(video, opts = {}) {
 
   // 快的做法：讓影片照順序往前播，每到一個取樣時間就暫停、分析、再繼續。
   // 逐格跳轉（seek）每次都要從關鍵影格重新解碼，會慢好幾倍。
-  if (!opts.forceSeek && 'requestVideoFrameCallback' in HTMLVideoElement.prototype) {
+  // 預設用逐格跳轉：時間點最準。順序播放比較快，但有些瀏覽器的時間會對不上，只在明確要求時才用
+  if (opts.playback === true && 'requestVideoFrameCallback' in HTMLVideoElement.prototype) {
     await seekTo(video, t0);
     const prevRate = video.playbackRate, prevMuted = video.muted;
     video.muted = true; video.playbackRate = opts.rate || 3;

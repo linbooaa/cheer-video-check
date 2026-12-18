@@ -1,5 +1,5 @@
 // 頁面邏輯：讀檔、跑分析、畫結果、讓教練逐段確認。
-import { extractPoses, delegateInUse } from './pose.js';
+import { extractPoses, delegateInUse, seekTo } from './pose.js';
 import { analyze, analyzeAudio, RULE_TEXT, fmt } from './detect.js';
 
 const $ = (id) => document.getElementById(id);
@@ -257,7 +257,7 @@ async function pumpThumbs() {
         const span = Math.min(b - a, 2.4), start = a + Math.max(0, (b - a - span) / 2) * 0; // 長事件只看開頭 2.4 秒
         for (let i = 0; i < N; i++) {
           const t = start + span * i / (N - 1);
-          await new Promise((res) => { const h = () => { wv.removeEventListener('seeked', h); res(); }; wv.addEventListener('seeked', h); wv.currentTime = t; });
+          await seekTo(wv, t);
           const [x0, y0, x1, y1] = boxAt(t);
           const W = wv.videoWidth, H = wv.videoHeight;
           const sw = Math.max(8, (x1 - x0) * W), sh = Math.max(8, (y1 - y0) * H);
