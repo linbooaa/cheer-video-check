@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>啦啦舞影片自查</title>
+<meta name="claude:search" content="啦啦舞教練賽前自查工具。上傳練習影片後，在瀏覽器內分析，標出跳躍、轉圈、翻轉、下地板、托舉的時間點，算出音樂長度與技巧之間隔幾拍，對照舞蹈啦啦隊一般組安全規則，讓教練逐段播放確認。影片不會上傳。又稱違規偵測、dance cheer routine checker。">
+<style>
+/* 版面：單欄工具頁。上方設定，下方左邊影片與時間軸、右邊待確認清單。 */
+:root{
+  --bg:#f4f6f9; --panel:#ffffff; --ink:#18212f; --muted:#5d6b7e; --line:#d9e0ea;
+  --accent:#1f5fbf; --accent-ink:#ffffff; --soft:#e8eff9;
+  --flag:#b42318; --flag-bg:#fdecea; --check:#9a5b00; --check-bg:#fff4dc; --info:#3d6b4f; --info-bg:#e6f2ea;
+  --body:"Microsoft JhengHei","PingFang TC","Noto Sans TC","Heiti TC",sans-serif;
+  --display:"Microsoft JhengHei","PingFang TC","Noto Sans TC","Heiti TC",sans-serif;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;
+  --bg:#10151d; --panel:#18202b; --ink:#e7edf5; --muted:#9aa8ba; --line:#2b3644;
+  --accent:#6ea4f2; --accent-ink:#0c1320; --soft:#1e2a3a;
+  --flag:#ff8b7d; --flag-bg:#3a1c19; --check:#f0b95a; --check-bg:#392b10; --info:#8fcaa3; --info-bg:#17301f;}}
+:root[data-theme="dark"]{color-scheme:dark;
+  --bg:#10151d; --panel:#18202b; --ink:#e7edf5; --muted:#9aa8ba; --line:#2b3644;
+  --accent:#6ea4f2; --accent-ink:#0c1320; --soft:#1e2a3a;
+  --flag:#ff8b7d; --flag-bg:#3a1c19; --check:#f0b95a; --check-bg:#392b10; --info:#8fcaa3; --info-bg:#17301f;}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.65}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wrap{max-width:1080px;margin:0 auto;padding:28px 16px 64px;display:flex;flex-direction:column;gap:20px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px}
+.muted{color:var(--muted)} .small{font-size:14px}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:8px 14px;cursor:pointer}
+.btn:hover{border-color:var(--accent)} .btn:disabled{opacity:.5;cursor:not-allowed}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700}
+[hidden]{display:none!important}
+a{color:var(--accent)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<style>
+.head h1{font-size:28px;letter-spacing:.02em}
+.head p{margin:6px 0 0;max-width:42em}
+.tag{display:inline-block;font-size:12px;border:1px solid var(--line);border-radius:999px;padding:1px 9px;margin-left:8px;vertical-align:middle;color:var(--muted)}
+</style>
+<header class="head">
+  <h1>啦啦舞影片自查<span class="tag">試用版</span></h1>
+  <p class="muted">上傳一段練習影片，工具會標出跳躍、轉圈、翻轉、下地板、托舉的時間點，算音樂長度和技巧之間隔幾拍，讓你一段一段確認。影片只在這台裝置上分析，不會上傳到任何地方。</p>
+</header>
+
+<style>
+.setup{display:grid;grid-template-columns:1.4fr 1fr 1fr auto;gap:14px;align-items:end}
+.field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.field label{font-size:14px;color:var(--muted)}
+.field select,.field input[type=file]{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--panel);width:100%}
+.prog{margin-top:16px;display:flex;flex-direction:column;gap:8px}
+.bar{height:10px;background:var(--soft);border-radius:999px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--accent)}
+.progrow{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.err{color:var(--flag);margin-top:12px}
+@media (max-width:760px){.setup{grid-template-columns:1fr 1fr}.setup .field:first-child{grid-column:1/-1}}
+@media (max-width:420px){.setup{grid-template-columns:1fr}}
+</style>
+<section class="panel" aria-label="設定">
+  <div class="setup">
+    <div class="field"><label for="file">練習影片（MP4 或 MOV，建議橫拍、全身入鏡）</label><input id="file" type="file" accept="video/*"></div>
+    <div class="field"><label for="event">項目</label>
+      <select id="event"><option value="2">雙人組（上限 1 分 30 秒）</option><option value="1">個人組（上限 1 分 30 秒）</option></select></div>
+    <div class="field"><label for="division">組別</label>
+      <select id="division"><option value="general">一般組（含附錄一限制）</option><option value="open">公開組</option></select></div>
+    <button id="start" class="btn primary" disabled>開始分析</button>
+  </div>
+  <div id="prog" class="prog" hidden>
+    <div class="bar"><i id="barfill"></i></div>
+    <div class="progrow"><span id="progtext" class="small muted">準備中</span><button id="cancel" class="btn small">取消</button></div>
+  </div>
+  <div id="err" class="err" hidden></div>
+  <p class="small muted" style="margin:14px 0 0">團體小組和團體組還沒支援。一段 1 分 30 秒的影片，一般筆電大約要分析 1 到 3 分鐘，分析時請讓這個分頁保持在前景。</p>
+</section>
+
+<style>
+.intro{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.intro h2{font-size:18px;margin-bottom:8px}
+.intro ul{margin:0;padding-left:1.2em}
+.intro li{margin:4px 0}
+.demo{border:1px dashed var(--line);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.demo .row{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+@media (max-width:760px){.intro{grid-template-columns:1fr}}
+</style>
+<section id="intro" class="panel intro">
+  <div>
+    <h2>它會幫你找什麼</h2>
+    <ul>
+      <li>音樂長度有沒有超過上限</li>
+      <li>跳躍、單腳轉圈、翻轉或倒立、下地板、托舉出現在幾分幾秒</li>
+      <li>兩個技巧之間隔了幾拍（一般組要隔四拍）</li>
+      <li>轉圈大約幾圈、下地板花了多久</li>
+    </ul>
+    <h2 style="margin-top:16px">它做不到什麼</h2>
+    <ul>
+      <li>分不出動作名稱，例如 C jump 和 stag jump、兩圈和兩圈半</li>
+      <li>看不出服裝、褲襪、表情、仰頭這類細節</li>
+      <li>會漏抓，也會誤抓。清單是「請你看一下」，不是判決</li>
+    </ul>
+  </div>
+  <div>
+    <h2>結果長這樣 <span class="tag">示意，不是真的資料</span></h2>
+    <div class="demo">
+      <div class="row"><span class="pill check">要確認</span><strong>0:40.3–0:41.3 單腳轉圈</strong><span class="muted small">約 2 圈</span></div>
+      <div class="small muted">確認沒有超過兩圈、轉完雙腳有踩穩。</div>
+      <div class="row"><span class="pill flag">可能違規</span><strong>1:06.4–1:06.7 跳躍</strong></div>
+      <div class="small muted">距離前一個技巧只有約 2.1 拍，少於四拍。</div>
+      <div class="row"><span class="pill info">參考</span><strong>0:38.5–0:39.3 踩地轉</strong><span class="muted small">約 1 圈</span></div>
+    </div>
+    <p class="small muted" style="margin:10px 0 0">每一筆都可以直接播放那一段、用慢動作看，再自己標「沒問題」或「要改」。</p>
+  </div>
+</section>
+
+<style>
+.pill{font-size:12px;font-weight:700;border-radius:999px;padding:2px 10px;white-space:nowrap}
+.pill.flag{background:var(--flag-bg);color:var(--flag)} .pill.check{background:var(--check-bg);color:var(--check)} .pill.info{background:var(--info-bg);color:var(--info)}
+.sum{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.stat{border:1px solid var(--line);border-radius:8px;padding:12px;min-width:0}
+.stat .k{font-size:13px;color:var(--muted)} .stat .v{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+.stat .n{font-size:13px;color:var(--muted)}
+.stat.bad{border-color:var(--flag)} .stat.bad .v{color:var(--flag)}
+.bpm{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.bpm input{width:76px;border:1px solid var(--line);border-radius:6px;padding:4px 6px;background:var(--panel);font-weight:700;font-size:18px}
+.bpm .btn{padding:3px 8px;font-size:13px}
+@media (max-width:760px){.sum{grid-template-columns:1fr 1fr}}
+</style>
+<section id="summary" class="panel" hidden>
+  <div class="sum">
+    <div class="stat" id="st-music"><div class="k">音樂長度</div><div class="v" id="v-music">—</div><div class="n" id="n-music"></div></div>
+    <div class="stat"><div class="k">節拍（可自己改）</div><div class="bpm"><input id="bpm" type="number" min="50" max="220" step="0.5" inputmode="decimal" aria-label="每分鐘幾拍"><button class="btn" id="bpm-half" title="拍子抓成兩倍快時按這個">÷2</button><button class="btn" id="bpm-dbl" title="拍子抓成一半時按這個">×2</button></div><div class="n" id="n-bpm">四拍 = — 秒</div></div>
+    <div class="stat"><div class="k">待確認</div><div class="v" id="v-count">—</div><div class="n" id="n-count"></div></div>
+    <div class="stat"><div class="k">抓到舞者的比例</div><div class="v" id="v-cov">—</div><div class="n" id="n-cov"></div></div>
+  </div>
+</section>
+
+<style>
+.work{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:20px;align-items:start}
+.player{position:sticky;top:12px;display:flex;flex-direction:column;gap:10px}
+.player video{width:100%;border-radius:8px;background:#000;max-height:60vh}
+.tl{position:relative;height:34px;background:var(--soft);border-radius:6px;cursor:pointer}
+.tl .mk{position:absolute;top:4px;bottom:4px;min-width:4px;border-radius:2px;opacity:.9}
+.tl .mk.flag{background:var(--flag)} .tl .mk.check{background:var(--check)} .tl .mk.info{background:var(--info);opacity:.5}
+.tl .now{position:absolute;top:0;bottom:0;width:2px;background:var(--ink)}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.list{display:flex;flex-direction:column;gap:12px}
+.ev{border:1px solid var(--line);border-left:5px solid var(--line);border-radius:8px;padding:12px 14px;background:var(--panel);display:flex;flex-direction:column;gap:8px}
+.ev.flag{border-left-color:var(--flag)} .ev.check{border-left-color:var(--check)} .ev.info{border-left-color:var(--info)}
+.ev.done-ok{opacity:.6} .ev.done-miss{opacity:.45}
+.ev .top{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.ev .time{font-variant-numeric:tabular-nums;font-weight:700}
+.ev .notes{margin:0;padding-left:1.2em}
+.ev details{font-size:14px;color:var(--muted)}
+.strip{display:flex;gap:4px;overflow-x:auto}
+.strip canvas{height:92px;border-radius:4px;background:var(--soft);flex:0 0 auto}
+.acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.acts .btn{padding:5px 10px;font-size:14px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-left:auto}
+.seg button{border:0;background:transparent;padding:5px 10px;font-size:14px;cursor:pointer;border-left:1px solid var(--line)}
+.seg button:first-child{border-left:0}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+.copybox{width:100%;min-height:140px;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--panel);font:inherit;font-size:14px}
+@media (max-width:860px){.work{grid-template-columns:1fr}.player{position:static}}
+</style>
+<section id="work" class="work" hidden>
+  <div class="player panel">
+    <video id="player" controls playsinline preload="metadata"></video>
+    <div class="tl" id="tl" role="slider" aria-label="時間軸" tabindex="0"><div class="now" id="tl-now"></div></div>
+    <div class="legend"><span><span class="pill flag">可能違規</span> 請優先看</span><span><span class="pill check">要確認</span> 技巧動作</span><span><span class="pill info">參考</span> 多半沒事</span></div>
+    <p class="small muted" style="margin:0">舞者 A、B 是工具自己編的，兩人交叉換位後可能會對調。</p>
+  </div>
+  <div>
+    <div class="tools" style="margin-bottom:12px">
+      <label class="small"><input type="checkbox" id="hide-info"> 只看需要確認的</label>
+      <button class="btn" id="copy">複製結果文字</button>
+    </div>
+    <textarea id="copybox" class="copybox" hidden readonly aria-label="結果文字"></textarea>
+    <div class="list" id="list"></div>
+  </div>
+</section>
+
+<style>
+.foot h2{font-size:16px;margin-bottom:6px}
+.foot p{margin:0 0 10px;max-width:46em}
+</style>
+<footer class="panel foot small">
+  <h2>使用前請知道</h2>
+  <p>這個工具用電腦視覺估計舞者的骨架位置，再用幾何規則找出可能的技巧動作。遠景、動作很快、裙子飛起來、兩人重疊的時候都可能抓錯。沒被列出來不代表沒問題，被列出來也不代表違規。</p>
+  <p>規則依據中華民國台灣競技啦啦隊協會 2026 全國啦啦隊錦標賽的舞蹈啦啦隊安全規則與附錄一整理，僅供教練自查。實際認定以協會公布的原文和現場裁判為準，協會每年可能修改規則。原文請到 <a href="https://www.ctca-cheer.org.tw/">協會網站</a> 下載。</p>
+</footer>
+
+</div>
+<video id="worker-video" muted playsinline preload="auto" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none"></video>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
