@@ -328,6 +328,9 @@ export const RULE_TEXT = {
   tumble: '附錄一 B：側手翻、前後滾翻、倒立可以；軟翻、手翻、空翻、無手側翻不可。臀部過頭的承重技巧不可連接其他技巧。',
   floor: '附錄一 B.4：沒有先用手或腳承重，不可直接落在膝、大腿、背或坐地。',
   lift: '附錄一 C、D：支撐者要一直接觸地面；不可拋、不可 elevator 或伸直托舉。',
+  o_tumble: '各類型安全規則 A（所有組別）：有手撐的騰空翻轉最多連續兩個；無手撐的騰空翻轉限轉體一圈以內、不可連接另一個無手撐騰空技巧；不可越過他人或在他人下方做臀部過頭的翻轉；手上持物時不可做有手撐的騰空翻轉。',
+  o_floor: '各類型安全規則 A4（所有組別）：騰空後不可用手和腳以外的部位著地。例外是肩、背或坐姿著地，而且騰空高度不超過臀部。',
+  o_lift: '各類型安全規則 B、C（所有組別）：被舉的人高過肩膀時，至少一位支撐者要接觸地面；高過頭部時全程要有支撐者接觸；臀部過頭的翻轉要持續接觸到回到地面。爵士與嘻哈離開或被拋時，身體任何部位不可高過頭部，被拋後要以腳著地。',
   time: '一般規則 B：個人與雙人最長 1 分 30 秒，團體小組與團體最長 2 分鐘；超過 5 秒開始扣分。',
 };
 
@@ -376,10 +379,11 @@ export function analyze(poseData, audio, opts = {}) {
     e.level = 'check';
     if (e.type === 'turn') {
       const rot = `約 ${String(+e.rotations.toFixed(2)).replace(/\.?0+$/, '')} 圈`;
-      e.rule = 'turn';
+      e.rule = general ? 'turn' : null;
       if (e.kind === 'pirouette') {
         e.name = '單腳轉圈';
         e.detail = rot;
+        if (!general) { e.level = 'info'; e.rule = null; e.notes.push('公開組的主要規則沒有限制轉圈的圈數和種類，列出來只是讓你知道位置。'); } else
         if (general && e.rotations > 2.25) { e.level = 'flag'; e.notes.push('看起來超過兩圈（含起轉的預備在內，請自己數一次）。'); }
         else e.notes.push('確認沒有超過兩圈、轉完雙腳有踩穩。圈數可能含起轉的預備半圈。');
       } else if (e.kind === 'knee') {
@@ -391,20 +395,20 @@ export function analyze(poseData, audio, opts = {}) {
       }
     } else if (e.type === 'jump') {
       e.detail = '兩腳離地';
-      e.rule = 'jump';
-      e.notes.push('確認不是 switch leap 或 C jump，空中沒有轉體、沒有仰頭。');
+      if (general) { e.rule = 'jump'; e.notes.push('確認不是 switch leap 或 C jump，空中沒有轉體、沒有仰頭。'); }
+      else { e.rule = null; e.level = 'info'; e.notes.push('公開組的主要規則沒有限制跳躍的種類，列出來只是讓你知道位置。'); }
     } else if (e.type === 'tumble') {
       e.detail = '臀部高過頭';
-      e.rule = 'tumble';
-      e.notes.push('確認是允許的動作（側手翻、滾翻、倒立），而且前後沒有緊接其他技巧。');
+      e.rule = general ? 'tumble' : 'o_tumble';
+      e.notes.push(general ? '確認是允許的動作（側手翻、滾翻、倒立），而且前後沒有緊接其他技巧。' : '確認連續翻轉沒有超過兩個；無手的騰空翻轉沒有連接、沒有越過另一位舞者。');
     } else if (e.type === 'floor') {
-      e.rule = 'floor';
+      e.rule = general ? 'floor' : 'o_floor';
       if (e.descent != null && e.descent < 0.34) { e.detail = `從站姿到低位約 ${e.descent.toFixed(1)} 秒`; e.notes.push('下去得很快，確認有先用腳或手承重，不是直接跪或坐下去。'); }
       else { e.detail = e.descent != null ? `從站姿到低位約 ${e.descent.toFixed(1)} 秒` : '低位動作'; e.level = 'info'; e.notes.push('下地板速度看起來有控制。'); }
     } else if (e.type === 'lift') {
-      e.rule = 'lift';
+      e.rule = general ? 'lift' : 'o_lift';
       e.detail = `被舉高約 ${(e.t1 - e.t0).toFixed(1)} 秒`;
-      e.notes.push('確認支撐的人腳一直在地上、放下來不是用拋的。');
+      e.notes.push(general ? '確認支撐的人腳一直在地上、放下來不是用拋的。' : '確認支撐的人有接觸地面；放下或拋出時，被舉的人身體沒有高過頭部，而且是腳先著地。');
       if (e.overShoulder) { e.notes.push('被舉的人腳的位置高過支撐者肩膀，請確認不是伸直托舉。'); if (general) e.level = 'flag'; }
     }
   });
