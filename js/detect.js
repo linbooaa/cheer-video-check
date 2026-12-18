@@ -136,7 +136,8 @@ function analyzeTrack(ti, tracks, series, times, fps) {
   const n = track.length;
   const air = new Array(n).fill(false), low = new Array(n).fill(false), inv = new Array(n).fill(false), elevated = new Array(n).fill(false), above = new Array(n).fill(false);
   const liftLevel = new Array(n).fill(0), flipped = new Array(n).fill(false);
-  const nearOther = new Array(n).fill(false), contact = new Array(n).fill(false), onLow = new Array(n).fill(false), lean = new Array(n).fill(0);
+  const nearOther = new Array(n).fill(false), contact = new Array(n).fill(false), onLow = new Array(n).fill(false), lean = new Array(n).fill(0), merged = new Array(n).fill(false);
+  const reach = Math.round(fps * 2.5);
   for (let i = 0; i < n; i++) {
     const f = track[i]; const s = S[i];
     if (!f || !s) continue;
@@ -150,7 +151,19 @@ function analyzeTrack(ti, tracks, series, times, fps) {
     tracks.forEach((o, oi) => {
       if (oi === ti) return;
       const g = o[i]; const gs = series[oi].S[i]; const gh = series[oi].hipH[i];
-      if (!g || !gs || gh == null) return;
+      if (!g) {
+        // 搭檔這一格沒被抓到，但消失前、出現後都在自己旁邊：兩人貼在一起或前後重疊，鏡頭只認得出一個人
+        let a = -1, b = -1;
+        for (let j = i - 1; j >= Math.max(0, i - reach); j--) if (o[j]) { a = j; break; }
+        for (let j = i + 1; j <= Math.min(n - 1, i + reach); j++) if (o[j]) { b = j; break; }
+        if (a >= 0 && b >= 0) {
+          // 兩人身體大小要差不多（站在同一個深度）。一前一後排隊形時前面的人會明顯比較大，那不是雙人動作
+          const nearAt = (j) => { const me = track[j] || f; const os = series[oi].S[j] || s; const ms = series[ti].S[j] || s; const r = ms / os; return r > 0.8 && r < 1.25 && Math.hypot(o[j].hipX - me.hipX, o[j].hipY - me.hipY) < 2.2 * Math.max(ms, os); };
+          if (nearAt(a) && nearAt(b)) merged[i] = true;
+        }
+        return;
+      }
+      if (!gs || gh == null) return;
       const close = Math.abs(g.hipX - f.hipX) < 1.1 * Math.max(s, gs);
       const similar = s / gs > 0.75 && s / gs < 1.33;
       if (close && similar && gh > 1.1 && f.hipY < g.shY + 0.1 * gs && f.hipY < g.hipY - 0.6 * gs) {
@@ -164,8 +177,10 @@ function analyzeTrack(ti, tracks, series, times, fps) {
       const m = Math.max(s, gs);
       const dHip = Math.hypot(g.hipX - f.hipX, g.hipY - f.hipY);
       if (dHip < 1.6 * m && similar) nearOther[i] = true;
-      if (dHip < 1.5 * m && similar) {
-        const touch = (A, B) => ['lw', 'rw'].some((w) => ['lw', 'rw', 'ls', 'rs', 'lh', 'rh'].some((k) => Math.hypot(A.pts[w][0] - B.pts[k][0], A.pts[w][1] - B.pts[k][1]) < 0.45 * m));
+      if (dHip < 2.8 * m && similar) {
+        // 手碰到對方的手、肩或臀；離得比較遠時要碰得更確實才算
+        const lim = (dHip < 1.5 * m ? 0.45 : 0.3) * m;
+        const touch = (A, B) => ['lw', 'rw'].some((w) => ['lw', 'rw', 'ls', 'rs', 'lh', 'rh'].some((k) => Math.hypot(A.pts[w][0] - B.pts[k][0], A.pts[w][1] - B.pts[k][1]) < lim));
         if (touch(f, g) || touch(g, f)) { contact[i] = true; lean[i] = Math.max(f.tilt, g.tilt); }
       }
       // 對方在低位（跪、坐、躺），自己的腳高過對方的臀部：踩或坐在搭檔身上
@@ -219,7 +234,7 @@ function analyzeTrack(ti, tracks, series, times, fps) {
     else if (apart >= 1.15) shape = 'split';
     let assisted = 0, both = 0;
     for (let i = s; i <= e; i++) {
-      if (contact[i]) assisted++;
+      if (contact[i] || merged[i]) assisted++;
       tracks.forEach((o, oi) => { if (oi !== ti && seriesAir && seriesAir[oi] && seriesAir[oi][i]) both++; });
     }
     ev.push({ type: 'jump', t0: T(s), t1: T(e), height: +peak.toFixed(2), air: +dur.toFixed(2), shape, spin: +Math.abs(spin).toFixed(2), assisted: assisted >= 1 && both === 0 });
@@ -282,11 +297,15 @@ function analyzeTrack(ti, tracks, series, times, fps) {
   }
 
   // 雙人接觸段落：靠近並且有手的接觸，持續一段時間
-  for (const [s, e] of runs(contact, minF(0.35), times, 0.6)) {
+  const together = contact.map((c, i) => c || merged[i]);
+  for (const [s, e] of runs(together, minF(0.35), times, 0.6)) {
     if (T(e) - T(s) < 0.6) continue;
-    let mx = 0;
-    for (let i = s; i <= e; i++) mx = Math.max(mx, lean[i]);
-    ev.push({ type: 'partner', t0: T(s), t1: T(e), lean: Math.round(mx) });
+    let mx = 0, mg = 0, tot = 0;
+    const ls = [];
+    for (let i = s; i <= e; i++) { if (contact[i]) ls.push(lean[i]); if (merged[i]) mg++; if (together[i]) tot++; }
+    // 傾斜角度看持續的值，不看單一格（兩人重疊時骨架常會亂跳）
+    mx = ls.length >= 3 ? quantile(ls, 0.7) : 0;
+    ev.push({ type: 'partner', t0: T(s), t1: T(e), lean: Math.round(mx), overlap: mg / Math.max(1, tot) > 0.5 });
   }
   for (const [s, e] of runs(onLow, minF(0.3), times, 0.6)) {
     if (T(e) - T(s) < 0.4) continue;
@@ -331,10 +350,21 @@ function mergeAcrossPeople(perTrack) {
       if (e.posture === 'ground') m.posture = 'ground';
       if (e.lean) m.lean = Math.max(m.lean || 0, e.lean);
       if (e.assisted) m.assisted = true;
+      if (e.overlap === false) m.overlap = false;
       if (e.nearPartner) m.nearPartner = true;
     } else out.push({ ...e });
   }
-  return out.sort((a, b) => a.t0 - b.t0);
+  // 雙人接觸的段落互相重疊時併成一段（太長就不併，免得整首歌變成一筆）
+  const fused = [];
+  for (const e of out.sort((a, b) => a.t0 - b.t0)) {
+    const m = e.type === 'partner' ? fused.find((o) => o.type === 'partner' && e.t0 <= o.t1 + 0.3 && Math.max(o.t1, e.t1) - o.t0 <= 6) : null;
+    if (m) {
+      m.t1 = Math.max(m.t1, e.t1); m.lean = Math.max(m.lean || 0, e.lean || 0);
+      if (e.overlap === false) m.overlap = false;
+      e.who.forEach((w) => { if (!m.who.includes(w)) m.who.push(w); });
+    } else fused.push(e);
+  }
+  return fused;
 }
 
 // ---- 音樂：長度與節拍 ----
@@ -509,6 +539,7 @@ export function analyze(poseData, audio, opts = {}) {
       e.rule = general ? 'partner' : 'o_partner';
       const sec = (e.t1 - e.t0).toFixed(1);
       if (e.lean >= 35) { e.name = '雙人：互相依靠或拉撐'; e.detail = `兩人有接觸約 ${sec} 秒，上身最多傾斜約 ${e.lean} 度`; e.notes.push('看起來有把重心交給對方（下腰、後仰、拉手平衡這類）。確認支撐的人腳有踩穩，被支撐的人沒有離地翻轉。'); }
+      else if (e.overlap) { e.name = '雙人：貼身或重疊的動作'; e.detail = `兩人貼在一起約 ${sec} 秒`; e.notes.push(general ? '兩人貼得很近或前後重疊，工具分不出誰在做什麼，雙人技巧常常就在這種時候。請自己播這段確認：支撐的人腳一直在地上、被支撐的人沒有離地翻轉、沒有拋。' : '兩人貼得很近或前後重疊，工具分不出誰在做什麼，雙人技巧常常就在這種時候。請自己播這段確認有沒有高過肩膀的支撐或臀部過頭的翻轉。'); }
       else { e.name = '雙人：接觸動作'; e.detail = `兩人有接觸約 ${sec} 秒`; e.level = 'info'; e.notes.push('兩人靠近並有手的接觸，看起來沒有明顯承重。'); }
     } else if (e.type === 'onpartner') {
       e.rule = general ? 'partner' : 'o_partner';
