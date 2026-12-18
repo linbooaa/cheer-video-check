@@ -168,7 +168,7 @@ function playSeg(e, rate) {
   player.currentTime = Math.max(0, e.t0 - 0.8);
   state.segEnd = e.t1 + 0.8;
   player.play().catch(() => {});
-  player.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  if (getComputedStyle(player.parentElement).position !== 'sticky' || window.innerWidth > 860) player.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
 function renderList() {

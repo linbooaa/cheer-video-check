@@ -64,7 +64,7 @@ a{color:var(--accent)}
 .progrow{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .err{color:var(--flag);margin-top:12px}
 @media (max-width:760px){.setup{grid-template-columns:1fr 1fr}.setup .field:first-child{grid-column:1/-1}}
-@media (max-width:420px){.setup{grid-template-columns:1fr}}
+@media (max-width:520px){.setup{grid-template-columns:1fr}.setup .btn{width:100%;min-height:48px}.field select,.field input[type=file]{min-height:44px}.head h1{font-size:24px}.wrap{padding-top:18px}.panel{padding:16px}}
 </style>
 <section class="panel" aria-label="設定">
   <div class="setup">
@@ -178,7 +178,29 @@ a{color:var(--accent)}
 .tl .mk.vfix{background:var(--flag);opacity:1;box-shadow:0 0 0 2px var(--ink)}
 .markbtn{border-color:var(--flag);color:var(--flag);font-weight:700}
 .copybox{width:100%;min-height:140px;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--panel);font:inherit;font-size:14px}
-@media (max-width:860px){.work{grid-template-columns:1fr}.player{position:static}}
+@media (max-width:860px){
+  .work{grid-template-columns:minmax(0,1fr);gap:14px}
+  .work>*{min-width:0}
+  /* 手機：影片固定在畫面上方，下面的清單可以一直滑 */
+  .player{position:sticky;top:0;z-index:5;margin:0 -16px;border-radius:0 0 12px 12px;border-left:0;border-right:0;border-top:0;padding:10px 12px;gap:8px;box-shadow:0 6px 16px rgba(0,0,0,.12)}
+  .player video{max-height:32vh}
+  .player .legend,.player .hint{display:none}
+  .tl{height:40px}
+  .btn{min-height:44px}
+  .markbtn{width:100%}
+  .tools{flex-direction:column;align-items:stretch;gap:10px}
+  .filters{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;-webkit-overflow-scrolling:touch}
+  .chip{min-height:40px;white-space:nowrap;flex:0 0 auto;padding:6px 14px;font-size:15px}
+  .ev{padding:12px}
+  .acts{gap:8px}
+  .acts .btn{flex:1 1 0;font-size:15px;padding:8px 6px}
+  .seg{margin-left:0;width:100%;order:3}
+  .seg button{flex:1 1 0;min-height:46px;font-size:16px;font-weight:700}
+  .strip canvas{height:84px}
+  .bpm{flex-wrap:nowrap}
+  .bpm input{height:40px;width:62px;min-width:0;font-size:17px}
+  .bpm .btn{min-height:40px;padding:3px 8px}
+}
 </style>
 <section id="work" class="work" hidden>
   <div class="player panel">
@@ -186,7 +208,7 @@ a{color:var(--accent)}
     <div class="tl" id="tl" role="slider" aria-label="時間軸" tabindex="0"><div class="now" id="tl-now"></div></div>
     <div class="legend"><span><span class="pill flag">可能違規</span> 請優先看</span><span><span class="pill check">要確認</span> 技巧動作</span><span><span class="pill info">參考</span> 多半沒事</span></div>
     <button class="btn markbtn" id="mark">在目前播放的時間標記違規</button>
-    <p class="small muted" style="margin:0">工具沒抓到的地方，播到那裡按上面這顆就能自己加一筆。舞者 A、B 是工具自己編的，兩人交叉換位後可能會對調。</p>
+    <p class="small muted hint" style="margin:0">工具沒抓到的地方，播到那裡按上面這顆就能自己加一筆。舞者 A、B 是工具自己編的，兩人交叉換位後可能會對調。</p>
   </div>
   <div>
     <div class="tools" style="margin-bottom:12px">
