@@ -54,8 +54,9 @@ startBtn.addEventListener('click', async () => {
     state.pose = await extractPoses(wv, {
       fps: 12, numPoses: numPeople, t0: test.t0 || 0, t1: test.t1,
       shouldStop: () => state.stop,
-      onProgress: (p, t) => {
+      onProgress: (p, t, note) => {
         $('barfill').style.width = (p * 100).toFixed(1) + '%';
+        if (note) { $('progtext').textContent = note + '（快好了）'; return; }
         const el = (performance.now() - t0) / 1000;
         const left = p > 0.03 ? Math.max(0, el / p - el) : null;
         $('progtext').textContent = `分析中 ${fmt(t)} / ${fmt(wv.duration)}` + (left != null ? `，大約還要 ${left > 90 ? Math.round(left / 60) + ' 分鐘' : Math.round(left) + ' 秒'}` : '');

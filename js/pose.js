@@ -172,7 +172,7 @@ export async function extractPoses(video, opts = {}) {
     const prevRate = video.playbackRate, prevMuted = video.muted;
     video.muted = true; video.playbackRate = opts.rate || 3;
     await new Promise((resolve) => {
-      let done = false, lastFrameAt = performance.now(), count = 0;
+      let done = false, lastFrameAt = performance.now(), count = 0, lastT = null, big = 0, win = 0;
       const finish = () => {
         if (done) return; done = true;
         clearInterval(watch); video.removeEventListener('ended', finish); video.pause(); resolve();
@@ -184,6 +184,10 @@ export async function extractPoses(video, opts = {}) {
         if (shouldStop() || t > t1) return finish();
         if (t + 1e-3 >= nextT) {
           video.pause();
+          // 這台裝置如果常常一次跳過好幾格，就把播放速度降下來
+          if (lastT != null && t - lastT > 1.6 / fps) big++;
+          lastT = t;
+          if (++win >= 12) { if (big >= 4 && video.playbackRate > 1) video.playbackRate = Math.max(1, video.playbackRate / 1.7); big = 0; win = 0; }
           processFrame(t);
           nextT = Math.max(nextT + 1 / fps, t + 0.5 / fps);
           if (++count % 6 === 0) onProgress(Math.min(1, (t - t0) / span), t);
@@ -226,7 +230,7 @@ export async function extractPoses(video, opts = {}) {
     for (let i = 0; i < holes.length && !shouldStop(); i++) {
       await seekTo(video, holes[i]);
       processFrame(holes[i], true);
-      if (i % 6 === 0) { onProgress(1, holes[i]); await new Promise((r2) => setTimeout(r2, 0)); }
+      if (i % 4 === 0) { onProgress(i / holes.length, holes[i], `補上被跳過的畫面 ${i}/${holes.length}`); await new Promise((r2) => setTimeout(r2, 0)); }
     }
     frames.sort((a, b) => a.t - b.t);
     for (let i = 0; i < frames.length; i++) {
